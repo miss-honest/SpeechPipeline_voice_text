@@ -4,141 +4,239 @@
 برای استفاده بعد از preprocessing
 """
 
-from faster_whisper import WhisperModel
-import torch
-import os
-from pathlib import Path
+import argparse
 import json
 from datetime import datetime
+from pathlib import Path
+
+import torch
+from faster_whisper import WhisperModel
+
+
+def load_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_json(data: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def map_time_to_original(processed_time: float, vad_segments: list[dict]) -> float | None:
+    for segment in vad_segments:
+        processed_start = segment["processed_start"]
+        processed_end = segment["processed_end"]
+
+        if processed_start <= processed_time <= processed_end:
+            offset = processed_time - processed_start
+            return round(segment["original_start"] + offset, 3)
+
+    if vad_segments and processed_time > vad_segments[-1]["processed_end"]:
+        overflow = processed_time - vad_segments[-1]["processed_end"]
+        return round(vad_segments[-1]["original_end"] + overflow, 3)
+
+    return None
+
+
+def map_segment_to_original(
+    processed_start: float,
+    processed_end: float,
+    vad_segments: list[dict],
+) -> tuple[float | None, float | None]:
+    original_start = map_time_to_original(processed_start, vad_segments)
+    original_end = map_time_to_original(processed_end, vad_segments)
+
+    return original_start, original_end
+
+
+def select_device(user_device: str | None) -> str:
+    if user_device:
+        return user_device
+
+    if torch.cuda.is_available():
+        return "cuda"
+
+    return "cpu"
+
+
+def select_compute_type(device: str) -> str:
+    if device == "cuda":
+        return "float16"
+
+    return "int8"
 
 
 def transcribe_audio(
     audio_path: str,
+    vad_metadata_path: str,
     model_size: str = "large-v3",
     language: str = "fa",
     output_dir: str = "transcripts",
-    device: str = "cuda" if torch.cuda.is_available() else "cpu"
-):
-    """
-    رونویسی یک فایل صوتی
-    
-    Args:
-        audio_path: مسیر فایل پردازش‌شده (خروجی VAD یا enhancement)
-        model_size: اندازه مدل (tiny, base, small, medium, large-v3)
-        language: زبان (fa برای فارسی)
-        output_dir: پوشه ذخیره نتایج
-        device: cuda یا cpu
-    """
-    print(f"\n{'='*60}")
+    device: str | None = None,
+) -> dict:
+    audio_path_obj = Path(audio_path)
+    vad_metadata_path_obj = Path(vad_metadata_path)
+
+    if not audio_path_obj.exists():
+        raise FileNotFoundError(f"Audio file not found: {audio_path_obj}")
+
+    if not vad_metadata_path_obj.exists():
+        raise FileNotFoundError(f"VAD metadata file not found: {vad_metadata_path_obj}")
+
+    selected_device = select_device(device)
+    compute_type = select_compute_type(selected_device)
+
+    print("=" * 60)
     print("شروع رونویسی")
-    print(f"{'='*60}\n")
-    
-    # بارگذاری مدل
-    print(f"بارگذاری مدل {model_size} روی {device}...")
+    print("=" * 60)
+    print(f"Audio: {audio_path_obj}")
+    print(f"VAD metadata: {vad_metadata_path_obj}")
+    print(f"Model: {model_size}")
+    print(f"Device: {selected_device}")
+    print(f"Compute type: {compute_type}")
+    print("=" * 60)
+
+    vad_metadata = load_json(vad_metadata_path_obj)
+    vad_segments = vad_metadata["segments"]
+
     model = WhisperModel(
         model_size,
-        device=device,
-        compute_type="float16" if device == "cuda" else "int8"
+        device=selected_device,
+        compute_type=compute_type,
     )
-    
-    # رونویسی
-    print(f"\nپردازش: {Path(audio_path).name}")
-    segments, info = model.transcribe(
-        audio_path,
+
+    segments_generator, info = model.transcribe(
+        str(audio_path_obj),
         language=language,
-        beam_size=5,
-        vad_filter=True,
-        vad_parameters=dict(
-            min_silence_duration_ms=500,
-            threshold=0.5
-        ),
-        word_timestamps=True  # برای timestamp دقیق‌تر
+        task="transcribe",
+        beam_size=10,
+        best_of=10,
+        patience=1.2,
+        temperature=[0.0, 0.2, 0.4],
+        compression_ratio_threshold=2.4,
+        log_prob_threshold=-1.0,
+        no_speech_threshold=0.6,
+        condition_on_previous_text=False,
+        word_timestamps=True,
+        vad_filter=False,
     )
-    
-    print(f"✓ زبان تشخیص داده‌شده: {info.language} ({info.language_probability:.2%})")
-    print(f"✓ مدت کل: {info.duration:.1f}s\n")
-    
-    # جمع‌آوری نتایج
-    results = []
-    full_text = []
-    
-    print("متن رونویسی‌شده:")
-    print("-" * 60)
-    
-    for segment in segments:
+
+    transcript_segments = []
+    full_text_parts = []
+
+    for index, segment in enumerate(segments_generator, start=1):
         text = segment.text.strip()
-        full_text.append(text)
-        
-        results.append({
-            'start': segment.start,
-            'end': segment.end,
-            'text': text
-        })
-        
-        print(f"[{segment.start:.1f}s - {segment.end:.1f}s] {text}")
-    
-    print("-" * 60)
-    
-    # ذخیره نتایج
-    os.makedirs(output_dir, exist_ok=True)
-    audio_name = Path(audio_path).stem
-    
-    # JSON
-    result_data = {
-        'source_audio': audio_path,
-        'model': model_size,
-        'language': info.language,
-        'language_probability': info.language_probability,
-        'duration': info.duration,
-        'timestamp': datetime.now().isoformat(),
-        'segments': results,
-        'full_text': ' '.join(full_text)
+
+        if not text:
+            continue
+
+        original_start, original_end = map_segment_to_original(
+            processed_start=segment.start,
+            processed_end=segment.end,
+            vad_segments=vad_segments,
+        )
+
+        words = []
+        if segment.words:
+            for word in segment.words:
+                word_original_start, word_original_end = map_segment_to_original(
+                    processed_start=word.start,
+                    processed_end=word.end,
+                    vad_segments=vad_segments,
+                )
+
+                words.append(
+                    {
+                        "word": word.word.strip(),
+                        "processed_start": round(word.start, 3),
+                        "processed_end": round(word.end, 3),
+                        "original_start": word_original_start,
+                        "original_end": word_original_end,
+                        "probability": round(word.probability, 4)
+                        if word.probability is not None
+                        else None,
+                    }
+                )
+
+        item = {
+            "segment_id": index,
+            "processed_start": round(segment.start, 3),
+            "processed_end": round(segment.end, 3),
+            "original_start": original_start,
+            "original_end": original_end,
+            "text": text,
+            "avg_logprob": round(segment.avg_logprob, 4)
+            if segment.avg_logprob is not None
+            else None,
+            "no_speech_prob": round(segment.no_speech_prob, 4)
+            if segment.no_speech_prob is not None
+            else None,
+            "words": words,
+        }
+
+        transcript_segments.append(item)
+        full_text_parts.append(text)
+
+        print(
+            f"[{item['original_start']}s - {item['original_end']}s] "
+            f"{item['text']}"
+        )
+
+    output_path = Path(output_dir) / f"{audio_path_obj.stem}_transcript.json"
+    txt_path = Path(output_dir) / f"{audio_path_obj.stem}_transcript.txt"
+
+    result = {
+        "source_audio": str(audio_path_obj),
+        "vad_metadata": str(vad_metadata_path_obj),
+        "model": model_size,
+        "device": selected_device,
+        "compute_type": compute_type,
+        "language": info.language,
+        "language_probability": round(info.language_probability, 4),
+        "processed_duration_sec": round(info.duration, 3),
+        "created_at": datetime.now().isoformat(),
+        "segments_count": len(transcript_segments),
+        "segments": transcript_segments,
+        "full_text": " ".join(full_text_parts),
     }
-    
-    json_path = os.path.join(output_dir, f"{audio_name}_transcript.json")
-    with open(json_path, 'w', encoding='utf-8') as f:
-        json.dump(result_data, f, ensure_ascii=False, indent=2)
-    
-    # TXT
-    txt_path = os.path.join(output_dir, f"{audio_name}_transcript.txt")
-    with open(txt_path, 'w', encoding='utf-8') as f:
-        f.write("=" * 70 + "\n")
-        f.write("رونویسی صوت\n")
-        f.write("=" * 70 + "\n\n")
-        f.write(f"فایل: {Path(audio_path).name}\n")
-        f.write(f"مدل: {model_size}\n")
-        f.write(f"زبان: {info.language} ({info.language_probability:.2%})\n")
-        f.write(f"مدت: {info.duration:.1f}s\n")
-        f.write(f"تاریخ: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-        f.write("=" * 70 + "\n")
-        f.write("متن کامل:\n")
-        f.write("=" * 70 + "\n\n")
-        f.write(' '.join(full_text) + "\n\n")
-        f.write("=" * 70 + "\n")
-        f.write("جزئیات:\n")
-        f.write("=" * 70 + "\n\n")
-        
-        for seg in results:
-            f.write(f"[{seg['start']:.1f}s - {seg['end']:.1f}s]\n")
-            f.write(f"{seg['text']}\n\n")
-    
-    print(f"\n{'='*60}")
-    print("✓ رونویسی کامل شد")
-    print(f"{'='*60}")
-    print(f"\n📄 JSON: {json_path}")
-    print(f"📄 TXT: {txt_path}\n")
-    
-    return result_data
+
+    save_json(result, output_path)
+
+    txt_path.parent.mkdir(parents=True, exist_ok=True)
+    txt_path.write_text(result["full_text"], encoding="utf-8")
+
+    print("=" * 60)
+    print("رونویسی کامل شد")
+    print(f"JSON: {output_path}")
+    print(f"TXT: {txt_path}")
+    print("=" * 60)
+
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("audio_path", help="Path to ready_for_whisper.wav")
+    parser.add_argument("vad_metadata_path", help="Path to VAD metadata JSON")
+    parser.add_argument("--model-size", default="large-v3")
+    parser.add_argument("--language", default="fa")
+    parser.add_argument("--output-dir", default="transcripts")
+    parser.add_argument("--device", default=None, choices=["cuda", "cpu"])
+
+    args = parser.parse_args()
+
+    transcribe_audio(
+        audio_path=args.audio_path,
+        vad_metadata_path=args.vad_metadata_path,
+        model_size=args.model_size,
+        language=args.language,
+        output_dir=args.output_dir,
+        device=args.device,
+    )
 
 
 if __name__ == "__main__":
-    # مثال: رونویسی خروجی VAD
-    result = transcribe_audio(
-        audio_path="processed_audio/vad/output_audio.wav",
-        model_size="large-v3",
-        language="fa",
-        output_dir="transcripts"
-    )
-    
-    print(f"تعداد segments: {len(result['segments'])}")
-    print(f"\nمتن کامل:\n{result['full_text']}")
+    main()

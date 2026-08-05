@@ -1,3 +1,4 @@
+#scripts\audio_quality.py
 import json
 from pathlib import Path
 
@@ -15,7 +16,7 @@ def frame_audio(audio: np.ndarray, frame_size: int, hop_size: int) -> np.ndarray
 
     frames = []
     for start in range(0, len(audio) - frame_size + 1, hop_size):
-        frames.append(audio[start : start + frame_size])
+        frames.append(audio[start:start + frame_size])
 
     return np.array(frames)
 
@@ -41,8 +42,8 @@ def analyze_audio_quality(audio_path: Path) -> dict:
 
     clipping_ratio = float(np.mean(np.abs(audio) >= 0.99))
 
-    frame_size = int(sr * 0.03)
-    hop_size = int(sr * 0.01)
+    frame_size = max(1, int(sr * 0.03))
+    hop_size = max(1, int(sr * 0.01))
 
     frames = frame_audio(audio, frame_size, hop_size)
     frame_rms = np.sqrt(np.mean(frames**2, axis=1) + 1e-12)
@@ -133,6 +134,7 @@ def analyze_audio_quality(audio_path: Path) -> dict:
 
 
 def save_quality_report(report: dict, output_path: Path) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=2),
         encoding="utf-8",

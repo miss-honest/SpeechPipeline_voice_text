@@ -1,0 +1,72 @@
+{
+  "input_path": "processed_audio\\enhanced\\out-009111114268-200-20260802-120756-1785656276.358715_enhanced.wav",
+  "output_path": "processed_audio\\vad\\out-009111114268-200-20260802-120756-1785656276.358715_ready_for_whisper.wav",
+  "sample_rate": 16000,
+  "speech_segments_count": 8,
+  "segments": [
+    {
+      "segment_id": 1,
+      "original_start": 12.792,
+      "original_end": 18.12,
+      "processed_start": 0.0,
+      "processed_end": 5.328,
+      "duration": 5.328
+    },
+    {
+      "segment_id": 2,
+      "original_start": 18.264,
+      "original_end": 19.24,
+      "processed_start": 5.328,
+      "processed_end": 6.304,
+      "duration": 0.976
+    },
+    {
+      "segment_id": 3,
+      "original_start": 19.416,
+      "original_end": 28.968,
+      "processed_start": 6.304,
+      "processed_end": 15.856,
+      "duration": 9.552
+    },
+    {
+      "segment_id": 4,
+      "original_start": 29.496,
+      "original_end": 30.888,
+      "processed_start": 15.856,
+      "processed_end": 17.248,
+      "duration": 1.392
+    },
+    {
+      "segment_id": 5,
+      "original_start": 31.288,
+      "original_end": 35.496,
+      "processed_start": 17.248,
+      "processed_end": 21.456,
+      "duration": 4.208
+    },
+    {
+      "segment_id": 6,
+      "original_start": 35.864,
+      "original_end": 39.688,
+      "processed_start": 21.456,
+      "processed_end": 25.28,
+      "duration": 3.824
+    },
+    {
+      "segment_id": 7,
+      "original_start": 40.504,
+      "original_end": 44.744,
+      "processed_start": 25.28,
+      "processed_end": 29.52,
+      "duration": 4.24
+    },
+    {
+      "segment_id": 8,
+      "original_start": 45.304,
+      "original_end": 45.86,
+      "processed_start": 29.52,
+      "processed_end": 30.076,
+      "duration": 0.556
+    }
+  ]
+}
